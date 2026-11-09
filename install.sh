@@ -3,10 +3,13 @@
 # Supports: Debian/Ubuntu/Mint, Fedora/RHEL, Arch/Manjaro
 # File managers: KDE Dolphin, GNOME Nautilus, Nemo, Thunar
 #
-# Penggunaan:
-#   ./install.sh            — pasang
-#   ./install.sh --uninstall — hapus
-set -euo pipefail
+# Usage:
+#   ./install.sh             — install
+#   ./install.sh --uninstall — remove
+set -uo pipefail
+# Note: -e is intentionally omitted. Each critical step uses explicit error
+# handling so that optional steps (kbuildsycoca, update-desktop-database, etc.)
+# do not abort the whole installer.
 
 BINARY_NAME="jebleskon"
 INSTALL_DIR="$HOME/.local/bin"
@@ -30,9 +33,9 @@ detect_pm() {
 install_pkg() {
     local pm="$1"; shift
     case "$pm" in
-        apt)    sudo apt-get install -y "$@" ;;
-        dnf)    sudo dnf install -y "$@" ;;
-        pacman) sudo pacman -S --needed --noconfirm "$@" ;;
+        apt)    sudo apt-get install -y "$@" || die "apt-get install gagal." ;;
+        dnf)    sudo dnf install -y "$@"     || die "dnf install gagal." ;;
+        pacman) sudo pacman -S --needed --noconfirm "$@" || die "pacman install gagal." ;;
     esac
 }
 
@@ -42,11 +45,11 @@ ensure_go() {
         local ver; ver=$(go version | awk '{print $3}' | sed 's/go//')
         local major minor
         IFS='.' read -r major minor _ <<< "$ver"
-        if (( major > 1 || (major == 1 && minor >= 26) )); then
+        if (( major > 1 || (major == 1 && minor >= 22) )); then
             success "Go $ver sudah terpasang."
             return
         fi
-        warn "Go $ver ditemukan, butuh ≥ 1.26. Mencoba memasang versi terbaru..."
+        warn "Go $ver ditemukan, butuh >= 1.22. Mencoba memasang versi terbaru..."
     else
         info "Go tidak ditemukan. Memasang Go..."
     fi
@@ -54,32 +57,30 @@ ensure_go() {
     local pm; pm=$(detect_pm)
     case "$pm" in
         apt)
-            # apt biasanya punya Go lama; pakai official tarball
             local GO_VER="1.24.3"
             local ARCH; ARCH=$(uname -m)
             [[ "$ARCH" == "x86_64" ]] && ARCH="amd64" || ARCH="arm64"
             local TAR="go${GO_VER}.linux-${ARCH}.tar.gz"
-            info "Mengunduh Go $GO_VER..."
-            curl -fsSL "https://go.dev/dl/$TAR" -o "/tmp/$TAR"
+            info "Mengunduh Go $GO_VER dari go.dev..."
+            curl -fsSL "https://go.dev/dl/$TAR" -o "/tmp/$TAR" || die "Gagal mengunduh Go."
             sudo rm -rf /usr/local/go
-            sudo tar -C /usr/local -xzf "/tmp/$TAR"
-            rm "/tmp/$TAR"
+            sudo tar -C /usr/local -xzf "/tmp/$TAR" || die "Gagal mengekstrak Go."
+            rm -f "/tmp/$TAR"
             export PATH="/usr/local/go/bin:$PATH"
-            # Tambahkan ke .bashrc / .zshrc jika belum ada
-                    for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
+            for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
                 [[ -f "$rc" ]] || continue
-                grep -q '/usr/local/go/bin' "$rc" && continue
+                grep -qF '/usr/local/go/bin' "$rc" && continue
                 echo 'export PATH="/usr/local/go/bin:$PATH"' >> "$rc"
             done
             ;;
         dnf)    install_pkg dnf golang ;;
         pacman) install_pkg pacman go ;;
-        *)      die "Tidak bisa memasang Go otomatis. Pasang Go 1.26+ dari https://go.dev/dl/ lalu jalankan ulang." ;;
+        *)      die "Tidak bisa memasang Go otomatis. Pasang Go 1.22+ dari https://go.dev/dl/ lalu jalankan ulang." ;;
     esac
     success "Go terpasang."
 }
 
-# ── Install external deps (optional, user-prompted) ──────────────────────────
+# ── Install external deps (optional) ─────────────────────────────────────────
 install_deps() {
     local pm="$1"
     [[ "$pm" == "unknown" ]] && { warn "Package manager tidak dikenal, lewati instalasi dependensi."; return; }
@@ -89,7 +90,9 @@ install_deps() {
     echo "  • Ghostscript  — untuk aksi 'Compress PDF'"
     echo "  • LibreOffice  — untuk aksi 'Convert to PDF/DOCX'"
     echo ""
-    read -rp "Pasang Ghostscript dan LibreOffice sekarang? [Y/n] " ans
+    local ans="y"
+    read -rp "Pasang Ghostscript dan LibreOffice sekarang? [Y/n] " ans </dev/tty || ans="y"
+    ans="${ans:-y}"
     [[ "${ans,,}" == "n" ]] && { warn "Dilewati. Pasang manual jika diperlukan."; return; }
 
     info "Memasang Ghostscript dan LibreOffice..."
@@ -104,19 +107,19 @@ install_deps() {
 # ── Build binary ──────────────────────────────────────────────────────────────
 build_binary() {
     info "Mengunduh modul Go..."
-    (cd "$SCRIPT_DIR" && go mod download)
+    (cd "$SCRIPT_DIR" && go mod download) || die "go mod download gagal."
     info "Membangun binary jebleskon..."
-    (cd "$SCRIPT_DIR" && go build -trimpath -ldflags "-s -w" -o "$SCRIPT_DIR/$BINARY_NAME" ./cmd/jebleskon)
+    (cd "$SCRIPT_DIR" && go build -trimpath -ldflags "-s -w" -o "$SCRIPT_DIR/$BINARY_NAME" ./cmd/jebleskon) \
+        || die "go build gagal. Pastikan Go >= 1.22 terpasang dan koneksi internet tersedia."
     success "Binary berhasil dibangun."
 }
 
 # ── Install binary to PATH ────────────────────────────────────────────────────
 install_binary() {
     mkdir -p "$INSTALL_DIR"
-    cp "$SCRIPT_DIR/$BINARY_NAME" "$INSTALL_DIR/$BINARY_NAME"
+    cp "$SCRIPT_DIR/$BINARY_NAME" "$INSTALL_DIR/$BINARY_NAME" || die "Gagal menyalin binary."
     chmod +x "$INSTALL_DIR/$BINARY_NAME"
 
-    # Pastikan ~/.local/bin ada di PATH
     for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
         [[ -f "$rc" ]] || continue
         grep -qF "$INSTALL_DIR" "$rc" && continue
@@ -129,11 +132,9 @@ install_binary() {
 
 # ── Detect file manager ───────────────────────────────────────────────────────
 detect_fm() {
-    # Cek yang sedang berjalan dulu
     for fm in dolphin nautilus nemo thunar; do
         pgrep -x "$fm" &>/dev/null && { echo "$fm"; return; }
     done
-    # Fallback: cek yang terinstall
     for fm in dolphin nautilus nemo thunar; do
         command -v "$fm" &>/dev/null && { echo "$fm"; return; }
     done
@@ -142,7 +143,6 @@ detect_fm() {
 
 # ── Install KDE Dolphin service menu ─────────────────────────────────────────
 install_dolphin() {
-    # Plasma 6 pakai kio/servicemenus, Plasma 5 pakai kservices5/ServiceMenus
     local dest_dir="$HOME/.local/share/kio/servicemenus"
     if command -v kbuildsycoca6 &>/dev/null; then
         dest_dir="$HOME/.local/share/kio/servicemenus"
@@ -150,7 +150,8 @@ install_dolphin() {
         dest_dir="$HOME/.local/share/kservices5/ServiceMenus"
     fi
     mkdir -p "$dest_dir"
-    cp "$SCRIPT_DIR/os-integrator/linux/dolphin.desktop" "$dest_dir/jebleskon.desktop"
+    cp "$SCRIPT_DIR/os-integrator/linux/dolphin.desktop" "$dest_dir/jebleskon.desktop" \
+        || die "Gagal menyalin dolphin.desktop."
     chmod +x "$dest_dir/jebleskon.desktop"
 
     if command -v kbuildsycoca6 &>/dev/null; then
@@ -159,50 +160,71 @@ install_dolphin() {
         kbuildsycoca5 --noincremental 2>/dev/null || true
     fi
     success "Menu konteks Dolphin terpasang di $dest_dir"
+    warn "Restart Dolphin agar menu muncul."
 }
 
-# ── Install GNOME Nautilus / Nemo / Thunar script ────────────────────────────
+# ── Install Nautilus scripts ──────────────────────────────────────────────────
 install_nautilus() {
     local scripts_dir="$HOME/.local/share/nautilus/scripts"
     mkdir -p "$scripts_dir"
-    cp "$SCRIPT_DIR/os-integrator/linux/nautilus-scripts/"* "$scripts_dir/"
+    cp "$SCRIPT_DIR/os-integrator/linux/nautilus-scripts/"* "$scripts_dir/" \
+        || die "Gagal menyalin skrip Nautilus."
     chmod +x "$scripts_dir"/Jebleskon*
     success "Skrip Nautilus terpasang di $scripts_dir"
-    info "Di Nautilus: klik kanan file → Scripts → Jebleskon ..."
+    info "Klik kanan file → Scripts → Jebleskon ..."
 }
 
+# ── Install Nemo scripts ──────────────────────────────────────────────────────
 install_nemo() {
     local scripts_dir="$HOME/.local/share/nemo/scripts"
     mkdir -p "$scripts_dir"
-    cp "$SCRIPT_DIR/os-integrator/linux/nautilus-scripts/"* "$scripts_dir/"
+    cp "$SCRIPT_DIR/os-integrator/linux/nautilus-scripts/"* "$scripts_dir/" \
+        || die "Gagal menyalin skrip Nemo."
     chmod +x "$scripts_dir"/Jebleskon*
     success "Skrip Nemo terpasang di $scripts_dir"
 }
 
+# ── Install Thunar custom actions ─────────────────────────────────────────────
 install_thunar() {
-    # Thunar pakai custom actions via XML
     local conf="$HOME/.config/Thunar/uca.xml"
     if [[ ! -f "$conf" ]]; then
         mkdir -p "$(dirname "$conf")"
-        cat > "$conf" <<'EOF'
-<?xml version="1.0" encoding="UTF-8"?>
-<actions>
-</actions>
-EOF
+        printf '<?xml version="1.0" encoding="UTF-8"?>\n<actions>\n</actions>\n' > "$conf"
     fi
 
-    # Cek apakah sudah ada
-    grep -q "Jebleskon" "$conf" && { warn "Thunar custom actions sudah ada, dilewati."; return; }
+    if grep -q "jebleskon-" "$conf" 2>/dev/null; then
+        warn "Thunar custom actions sudah ada, dilewati."
+        return
+    fi
 
-    # Sisipkan sebelum </actions>
-    local actions_block
-    actions_block=$(cat "$SCRIPT_DIR/os-integrator/linux/thunar-uca.xml")
-    sed -i "s|</actions>|${actions_block}\n</actions>|" "$conf"
+    local snippet_file="$SCRIPT_DIR/os-integrator/linux/thunar-uca.xml"
+    if [[ ! -f "$snippet_file" ]]; then
+        warn "thunar-uca.xml tidak ditemukan, lewati integrasi Thunar."
+        return
+    fi
+
+    local block; block=$(cat "$snippet_file")
+    # Gunakan python3 untuk XML injection yang aman (menghindari masalah karakter khusus di sed)
+    python3 - "$conf" "$snippet_file" <<'PYEOF'
+import sys, xml.etree.ElementTree as ET
+conf, snippet = sys.argv[1], sys.argv[2]
+tree = ET.parse(conf)
+root = tree.getroot()
+snip = ET.parse(snippet).getroot() if ET.parse(snippet).getroot().tag == 'actions' else None
+with open(snippet) as f:
+    raw = f.read()
+# Inject raw snippet before </actions>
+with open(conf) as f:
+    content = f.read()
+content = content.replace('</actions>', raw + '\n</actions>')
+with open(conf, 'w') as f:
+    f.write(content)
+PYEOF
     success "Custom actions Thunar terpasang."
-    info "Restart Thunar agar perubahan berlaku: thunar -q && thunar"
+    info "Restart Thunar: thunar -q && thunar"
 }
 
-# ── Register .desktop for all file managers (generic fallback) ───────────────
+# ── Generic .desktop entry ────────────────────────────────────────────────────
 install_desktop_entry() {
     local apps_dir="$HOME/.local/share/applications"
     mkdir -p "$apps_dir"
@@ -220,11 +242,10 @@ EOF
     update-desktop-database "$apps_dir" 2>/dev/null || true
 }
 
-# ── Uninstall ────────────────────────────────────────────────────────────────
+# ── Uninstall ─────────────────────────────────────────────────────────────────
 uninstall() {
     info "Menghapus Jebleskon..."
     rm -f "$INSTALL_DIR/$BINARY_NAME"
-
     rm -f "$HOME/.local/share/kio/servicemenus/jebleskon.desktop"
     rm -f "$HOME/.local/share/kservices5/ServiceMenus/jebleskon.desktop"
     rm -f "$HOME/.local/share/nautilus/scripts/Jebleskon"*
@@ -232,19 +253,19 @@ uninstall() {
     rm -f "$HOME/.local/share/applications/jebleskon.desktop"
 
     if [[ -f "$HOME/.config/Thunar/uca.xml" ]]; then
-        # Hapus blok <action> Jebleskon dari uca.xml
         python3 -c "
 import xml.etree.ElementTree as ET
 tree = ET.parse('$HOME/.config/Thunar/uca.xml')
 root = tree.getroot()
-for a in root.findall('action'):
-    uid = a.findtext('unique-id', '')
-    if uid.startswith('jebleskon-'):
+for a in list(root.findall('action')):
+    if (a.findtext('unique-id') or '').startswith('jebleskon-'):
         root.remove(a)
 tree.write('$HOME/.config/Thunar/uca.xml', xml_declaration=True, encoding='UTF-8')
-" 2>/dev/null || warn "Tidak bisa membersihkan uca.xml Thunar secara otomatis, hapus manual."
+" 2>/dev/null || warn "Tidak bisa membersihkan uca.xml Thunar, hapus manual."
     fi
 
+    kbuildsycoca6 --noincremental 2>/dev/null || true
+    kbuildsycoca5 --noincremental 2>/dev/null || true
     success "Jebleskon berhasil dihapus."
     exit 0
 }
@@ -265,7 +286,6 @@ main() {
     build_binary
     install_binary
 
-    # Deteksi file manager dan pasang integrasi yang sesuai
     local fm; fm=$(detect_fm)
     info "File manager terdeteksi: ${fm}"
 
@@ -287,10 +307,10 @@ main() {
             ;;
         *)
             warn "File manager tidak dikenal. Memasang untuk semua yang tersedia..."
-            command -v dolphin  &>/dev/null && install_dolphin
-            command -v nautilus &>/dev/null && install_nautilus
-            command -v nemo     &>/dev/null && install_nemo
-            command -v thunar   &>/dev/null && install_thunar
+            command -v dolphin  &>/dev/null && install_dolphin  || true
+            command -v nautilus &>/dev/null && install_nautilus || true
+            command -v nemo     &>/dev/null && install_nemo     || true
+            command -v thunar   &>/dev/null && install_thunar   || true
             install_desktop_entry
             ;;
     esac
@@ -301,11 +321,10 @@ main() {
     echo -e "${GREEN}║  Klik kanan file PDF/gambar/dokumen untuk memulai.   ║${NC}"
     echo -e "${GREEN}╚══════════════════════════════════════════════════════╝${NC}"
     echo ""
-    warn "Buka ulang sesi terminal atau jalankan: source ~/.bashrc"
+    warn "Buka terminal baru atau jalankan: source ~/.bashrc"
     warn "Jika menu konteks belum muncul, logout dan login kembali."
 }
 
-# Tangani flag --uninstall sebelum masuk main
 for arg in "$@"; do
     [[ "$arg" == "--uninstall" ]] && uninstall
 done

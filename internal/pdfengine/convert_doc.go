@@ -35,12 +35,14 @@ func ConvertDoc(ctx context.Context, file, out string) error {
 	}
 	defer os.RemoveAll(tmp)
 
-	cmd := exec.CommandContext(ctx, soffice,
-		"--headless", "--norestore",
-		"--convert-to", target,
-		"--outdir", tmp,
-		file,
-	)
+	args := []string{"--headless", "--norestore"}
+	// PDF must be opened with writer_pdf_import so LibreOffice treats it as a
+	// Writer document; without this flag it opens as Draw and DOCX export fails.
+	if ext == ".pdf" {
+		args = append(args, "--infilter=writer_pdf_import")
+	}
+	args = append(args, "--convert-to", target+filterSuffix(target), "--outdir", tmp, file)
+	cmd := exec.CommandContext(ctx, soffice, args...)
 	if msg, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("libreoffice: %w: %s", err, msg)
 	}
@@ -50,6 +52,20 @@ func ConvertDoc(ctx context.Context, file, out string) error {
 		return fmt.Errorf("libreoffice produced no output for %s: %w", file, err)
 	}
 	return os.Rename(produced, out)
+}
+
+// filterSuffix returns the LibreOffice export filter name for the target format.
+// Without an explicit filter, soffice may pick the wrong one (e.g. Draw instead
+// of Writer for DOCX), causing "no export filter" errors.
+func filterSuffix(target string) string {
+	switch target {
+	case "docx":
+		return ":MS Word 2007 XML"
+	case "pdf":
+		return ":writer_pdf_Export"
+	default:
+		return ""
+	}
 }
 
 // findSoffice locates the LibreOffice binary under either of its common names.
