@@ -3,7 +3,6 @@
 [![Go](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/dl/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey)](#installation)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![CI](https://img.shields.io/badge/tests-passing-brightgreen)](#development)
 
 **Jebleskon** is a cross-platform, headless CLI utility (Windows & Linux) for processing PDF files
 and documents locally. It is designed to be invoked from the **OS context menu** (right-click in
@@ -77,7 +76,7 @@ To uninstall:
 
 ### Windows
 
-Open PowerShell as Administrator (right-click → **Run as administrator**), then:
+Open PowerShell (no Administrator rights needed), then:
 
 ```powershell
 git clone https://github.com/MochAzmilUmur/jebleskon.git
@@ -88,7 +87,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 
 The installer will automatically:
 - Install Go via `winget` if not present
-- Build `jebleskon.exe` and install it to `C:\Tools\jebleskon\`
+- Build `jebleskon.exe` and install it to `%LOCALAPPDATA%\Programs\jebleskon\`
 - Add that folder to your `PATH`
 - Register the Windows Explorer context menu without any manual registry editing
 

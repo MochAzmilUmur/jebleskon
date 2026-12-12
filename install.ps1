@@ -4,9 +4,10 @@
     Jebleskon installer for Windows.
 
 .DESCRIPTION
-    Installs Jebleskon: builds the binary, copies it to C:\Tools\jebleskon\,
-    adds it to the user PATH, and registers the Windows Explorer context menu.
-    Must be run as Administrator.
+    Installs Jebleskon: builds the binary, copies it to
+    %LOCALAPPDATA%\Programs\jebleskon\, adds it to the user PATH, and
+    registers the Windows Explorer context menu for the current user.
+    No Administrator rights needed.
 
 .PARAMETER Uninstall
     Remove Jebleskon, its context menu entries, and its PATH entry.
@@ -34,18 +35,10 @@ function Write-Fail  { param($msg) Write-Host "[ERROR] $msg" -ForegroundColor Re
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 $ScriptDir  = Split-Path -Parent $MyInvocation.MyCommand.Definition
-$InstallDir = 'C:\Tools\jebleskon'
+$InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\jebleskon'
 $ExePath    = "$InstallDir\jebleskon.exe"
-
-# ── Require Administrator ─────────────────────────────────────────────────────
-function Assert-IsAdmin {
-    $id  = [Security.Principal.WindowsIdentity]::GetCurrent()
-    $pri = [Security.Principal.WindowsPrincipal]$id
-    if (-not $pri.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        Write-Fail "Jalankan PowerShell sebagai Administrator (klik kanan -> Run as administrator)."
-        exit 1
-    }
-}
+# go.mod (and pdfcpu) require Go >= 1.26.
+$GoMinMinor = 26
 
 # ── Refresh PATH in current session ──────────────────────────────────────────
 function Update-SessionPath {
@@ -55,42 +48,46 @@ function Update-SessionPath {
 }
 
 # ── Check / install Go ────────────────────────────────────────────────────────
-function Install-Go {
+function Test-GoVersion {
     $goExe = Get-Command go -ErrorAction SilentlyContinue
-    if ($goExe) {
-        $raw  = & go version 2>&1
-        if ($raw -match 'go(\d+)\.(\d+)') {
-            $maj = [int]$Matches[1]; $min = [int]$Matches[2]
-            if ($maj -gt 1 -or ($maj -eq 1 -and $min -ge 22)) {
-                Write-Ok "Go $maj.$min sudah terpasang."
-                return
-            }
-            Write-Warn "Go $maj.$min ditemukan, butuh >= 1.22."
+    if (-not $goExe) { return $false }
+    $raw = & go version 2>&1
+    if ($raw -match 'go(\d+)\.(\d+)') {
+        $maj = [int]$Matches[1]; $min = [int]$Matches[2]
+        if ($maj -gt 1 -or ($maj -eq 1 -and $min -ge $GoMinMinor)) {
+            Write-Ok "Go $maj.$min sudah terpasang."
+            return $true
         }
-    } else {
-        Write-Info "Go tidak ditemukan."
+        Write-Warn "Go $maj.$min ditemukan, butuh >= 1.$GoMinMinor."
     }
+    return $false
+}
 
+function Install-Go {
+    if (Test-GoVersion) { return }
     $winget = Get-Command winget -ErrorAction SilentlyContinue
-    if ($winget) {
-        Write-Info "Memasang Go via winget..."
-        $result = & winget install --id GoLang.Go --silent `
-            --accept-package-agreements --accept-source-agreements 2>&1
-        if ($LASTEXITCODE -ne 0) {
-            Write-Warn "winget install Go gagal (exit $LASTEXITCODE). Output:"
-            Write-Warn $result
-            Write-Warn "Unduh dan pasang Go 1.22+ dari: https://go.dev/dl/"
-            Write-Warn "Setelah selesai, jalankan ulang skrip ini."
-            exit 1
-        }
-        Update-SessionPath
-        Write-Ok "Go terpasang."
-    } else {
+    if (-not $winget) {
         Write-Warn "winget tidak tersedia."
-        Write-Warn "Unduh dan pasang Go 1.22+ dari: https://go.dev/dl/"
+        Write-Warn "Unduh dan pasang Go 1.$GoMinMinor+ dari: https://go.dev/dl/"
         Write-Warn "Setelah selesai, jalankan ulang skrip ini."
         exit 1
     }
+    # `winget install` is a no-op when an older Go is already installed, so
+    # upgrade first and fall back to install; then verify the version again.
+    Write-Info "Memasang/memperbarui Go via winget..."
+    & winget upgrade --id GoLang.Go --silent --accept-package-agreements --accept-source-agreements 2>&1 | Out-Null
+    Update-SessionPath
+    if (-not (Test-GoVersion)) {
+        & winget install --id GoLang.Go --silent --accept-package-agreements --accept-source-agreements 2>&1 | Out-Null
+        Update-SessionPath
+    }
+    if (-not (Test-GoVersion)) {
+        Write-Fail "Go >= 1.$GoMinMinor belum terpasang setelah winget."
+        Write-Warn "Unduh dan pasang Go 1.$GoMinMinor+ dari: https://go.dev/dl/"
+        Write-Warn "Setelah selesai, jalankan ulang skrip ini."
+        exit 1
+    }
+    Write-Ok "Go terpasang."
 }
 
 # ── Check optional deps ───────────────────────────────────────────────────────
@@ -98,8 +95,11 @@ function Test-OptionalDeps {
     Write-Host ""
     Write-Info "Memeriksa dependensi opsional..."
 
-    $gsOk = [bool](Get-Command gs      -ErrorAction SilentlyContinue)
-    $soOk = [bool](Get-Command soffice -ErrorAction SilentlyContinue)
+    $gsOk = [bool](Get-Command gs -ErrorAction SilentlyContinue) -or
+            [bool](Get-Command gswin64c -ErrorAction SilentlyContinue) -or
+            [bool](Get-Command gswin32c -ErrorAction SilentlyContinue)
+    $soOk = [bool](Get-Command soffice -ErrorAction SilentlyContinue) -or
+            (Test-Path 'C:\Program Files\LibreOffice\program\soffice.exe')
 
     if ($gsOk)  { Write-Ok   "Ghostscript (gs) ditemukan." }
     else        { Write-Warn "Ghostscript tidak ditemukan — aksi 'Compress PDF' tidak akan berfungsi." }
@@ -130,10 +130,15 @@ function Build-JebleskonBinary {
         & go build -trimpath -ldflags "-s -w" -o "$ScriptDir\jebleskon.exe" .\cmd\jebleskon 2>&1 |
             ForEach-Object { Write-Host "  $_" }
         if ($LASTEXITCODE -ne 0) {
-            Write-Fail "go build gagal. Pastikan Go >= 1.22 terpasang."
+            Write-Fail "go build gagal. Pastikan Go >= 1.$GoMinMinor terpasang."
             exit 1
         }
-        Write-Ok "Binary berhasil dibangun."
+        & "$ScriptDir\jebleskon.exe" --version | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Fail "Binary terbangun tapi gagal dijalankan di mesin ini."
+            exit 1
+        }
+        Write-Ok "Binary berhasil dibangun dan lolos smoke test."
     } finally {
         Pop-Location
     }
@@ -181,7 +186,7 @@ function Register-ContextMenu {
     Write-Info "Mendaftarkan menu konteks Windows Explorer..."
 
     # All-files cascade root
-    $r = 'HKEY_CLASSES_ROOT\*\shell\Jebleskon'
+    $r = 'HKEY_CURRENT_USER\Software\Classes\*\shell\Jebleskon'
     Set-RegEntry $r 'MUIVerb' 'Jebleskon'
     Set-RegEntry $r 'SubCommands' ''
     Set-RegEntry $r 'Icon' 'shell32.dll,71'
@@ -202,7 +207,7 @@ function Register-ContextMenu {
     Set-RegEntry "$r\shell\03convert\command" '(Default)' "`"$ExePath`" --action convert-doc --files `"%1`""
 
     # PDF-specific submenu
-    $p = 'HKEY_CLASSES_ROOT\SystemFileAssociations\.pdf\shell\Jebleskon'
+    $p = 'HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.pdf\shell\Jebleskon'
     Set-RegEntry $p 'MUIVerb' 'Jebleskon'
     Set-RegEntry $p 'SubCommands' ''
     Set-RegEntry $p 'Icon' 'shell32.dll,71'
@@ -224,6 +229,9 @@ function Remove-Jebleskon {
     Write-Info "Menghapus Jebleskon..."
 
     $keys = @(
+        'HKEY_CURRENT_USER\Software\Classes\*\shell\Jebleskon',
+        'HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.pdf\shell\Jebleskon',
+        # Legacy locations from the old admin installer; removal is best-effort.
         'HKEY_CLASSES_ROOT\*\shell\Jebleskon',
         'HKEY_CLASSES_ROOT\SystemFileAssociations\.pdf\shell\Jebleskon'
     )
@@ -257,8 +265,6 @@ Write-Host "╔═════════════════════�
 Write-Host "║        Jebleskon Installer           ║" -ForegroundColor Cyan
 Write-Host "╚══════════════════════════════════════╝" -ForegroundColor Cyan
 Write-Host ""
-
-Assert-IsAdmin
 
 if ($Uninstall) {
     Remove-Jebleskon

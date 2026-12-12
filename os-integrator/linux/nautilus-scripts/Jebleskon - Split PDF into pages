@@ -5,4 +5,4 @@ set -euo pipefail
 FILE=$(echo "$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS" | head -n1 | tr -d '\n')
 [[ -z "$FILE" ]] && exit 1
 
-jebleskon --action split --files "$FILE"
+"$HOME/.local/bin/jebleskon" --action split --files "$FILE"

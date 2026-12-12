@@ -1,0 +1,8 @@
+# Shell scripts and Linux integration files must keep LF endings even when
+# the repo is cloned/edited on Windows, or Linux refuses to run them
+# ("/usr/bin/env: 'bash\r': No such file or directory").
+*.sh text eol=lf
+os-integrator/linux/** text eol=lf
+*.go text eol=lf
+go.mod text eol=lf
+go.sum text eol=lf

@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/ming/jebleskon/internal/notifier"
-	"github.com/ming/jebleskon/internal/pdfengine"
+	"github.com/MochAzmilUmur/jebleskon/internal/notifier"
+	"github.com/MochAzmilUmur/jebleskon/internal/pdfengine"
 )
 
 const (
@@ -96,8 +96,7 @@ func run(action string, files []string, out string) (string, error) {
 		return "Split successful!", pdfengine.Split(ctx, files[0], orDefault(out, filepath.Dir(files[0])))
 
 	case "convert-doc":
-		dest := orDefault(out, swapExt(files[0], ".pdf"))
-		return "Conversion successful!", pdfengine.ConvertDoc(ctx, files[0], dest)
+		return "Conversion successful!", pdfengine.ConvertDoc(ctx, files[0], convertDest(files[0], out))
 
 	default:
 		return "", fmt.Errorf("unknown action %q", action)
@@ -134,4 +133,16 @@ func withSuffix(file, suffix, ext string) string {
 // swapExt replaces the input's extension with ext.
 func swapExt(file, ext string) string {
 	return strings.TrimSuffix(file, filepath.Ext(file)) + ext
+}
+
+// convertDest picks the output name for convert-doc: PDF input becomes DOCX,
+// anything else becomes PDF. An explicit --out always wins.
+func convertDest(file, out string) string {
+	if out != "" {
+		return out
+	}
+	if strings.EqualFold(filepath.Ext(file), ".pdf") {
+		return swapExt(file, ".docx")
+	}
+	return swapExt(file, ".pdf")
 }
