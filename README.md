@@ -3,7 +3,6 @@
 [![Go](https://img.shields.io/badge/Go-1.26%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/dl/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-lightgrey)](#installation)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![CI](https://github.com/MochAzmilUmur/jebleskon/actions/workflows/ci.yml/badge.svg)](https://github.com/MochAzmilUmur/jebleskon/actions/workflows/ci.yml)
 
 **Jebleskon** is a cross-platform, headless CLI utility (Windows & Linux) for processing PDF files
 and documents locally. It is designed to be invoked from the **OS context menu** (right-click in
