@@ -68,10 +68,19 @@ func filterSuffix(target string) string {
 	}
 }
 
-// findSoffice locates the LibreOffice binary under either of its common names.
+// findSoffice locates the LibreOffice binary under either of its common
+// names, including the default Windows install location, which is not on PATH.
 func findSoffice() (string, error) {
 	for _, name := range []string{"soffice", "libreoffice"} {
 		if p, err := exec.LookPath(name); err == nil {
+			return p, nil
+		}
+	}
+	for _, p := range []string{
+		`C:\Program Files\LibreOffice\program\soffice.exe`,
+		`C:\Program Files (x86)\LibreOffice\program\soffice.exe`,
+	} {
+		if _, err := os.Stat(p); err == nil {
 			return p, nil
 		}
 	}

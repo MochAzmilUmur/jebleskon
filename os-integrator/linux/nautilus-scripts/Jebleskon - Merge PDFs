@@ -12,4 +12,4 @@ if [[ -z "$FILES" ]]; then
     exit 1
 fi
 
-jebleskon --action merge --files "$FILES"
+"$HOME/.local/bin/jebleskon" --action merge --files "$FILES"

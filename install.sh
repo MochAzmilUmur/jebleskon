@@ -5,6 +5,7 @@
 #
 # Usage:
 #   ./install.sh             — install
+#   ./install.sh --skip-deps — install without Ghostscript/LibreOffice
 #   ./install.sh --uninstall — remove
 set -uo pipefail
 # Note: -e is intentionally omitted. Each critical step uses explicit error
@@ -40,44 +41,62 @@ install_pkg() {
 }
 
 # ── Check / install Go ────────────────────────────────────────────────────────
+# go.mod (and pdfcpu) require Go >= 1.26. Distro packages are often older
+# (e.g. apt golang), so when the system Go is missing or too old we download
+# the official toolchain into a user-local directory. No sudo, and the system
+# Go is left untouched.
+GO_MIN_MINOR=26
+GO_VER="1.26.0"
+GO_LOCAL_DIR="$HOME/.local/share/jebleskon/go"
+
+go_ok() {
+    command -v go &>/dev/null || return 1
+    local ver major minor
+    ver=$(go version 2>/dev/null | awk '{print $3}' | sed 's/go//')
+    IFS='.' read -r major minor _ <<< "$ver"
+    [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] || return 1
+    (( major > 1 || (major == 1 && minor >= GO_MIN_MINOR) ))
+}
+
 ensure_go() {
+    if go_ok; then
+        success "Go $(go version | awk '{print $3}') sudah terpasang."
+        return
+    fi
     if command -v go &>/dev/null; then
-        local ver; ver=$(go version | awk '{print $3}' | sed 's/go//')
-        local major minor
-        IFS='.' read -r major minor _ <<< "$ver"
-        if (( major > 1 || (major == 1 && minor >= 22) )); then
-            success "Go $ver sudah terpasang."
-            return
-        fi
-        warn "Go $ver ditemukan, butuh >= 1.22. Mencoba memasang versi terbaru..."
+        warn "Go $(go version | awk '{print $3}') terlalu lama, butuh >= 1.$GO_MIN_MINOR."
     else
-        info "Go tidak ditemukan. Memasang Go..."
+        info "Go tidak ditemukan."
     fi
 
-    local pm; pm=$(detect_pm)
-    case "$pm" in
-        apt)
-            local GO_VER="1.24.3"
-            local ARCH; ARCH=$(uname -m)
-            [[ "$ARCH" == "x86_64" ]] && ARCH="amd64" || ARCH="arm64"
-            local TAR="go${GO_VER}.linux-${ARCH}.tar.gz"
-            info "Mengunduh Go $GO_VER dari go.dev..."
-            curl -fsSL "https://go.dev/dl/$TAR" -o "/tmp/$TAR" || die "Gagal mengunduh Go."
-            sudo rm -rf /usr/local/go
-            sudo tar -C /usr/local -xzf "/tmp/$TAR" || die "Gagal mengekstrak Go."
-            rm -f "/tmp/$TAR"
-            export PATH="/usr/local/go/bin:$PATH"
-            for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
-                [[ -f "$rc" ]] || continue
-                grep -qF '/usr/local/go/bin' "$rc" && continue
-                echo 'export PATH="/usr/local/go/bin:$PATH"' >> "$rc"
-            done
-            ;;
-        dnf)    install_pkg dnf golang ;;
-        pacman) install_pkg pacman go ;;
-        *)      die "Tidak bisa memasang Go otomatis. Pasang Go 1.22+ dari https://go.dev/dl/ lalu jalankan ulang." ;;
+    local arch
+    case "$(uname -m)" in
+        x86_64)        arch="amd64" ;;
+        aarch64|arm64) arch="arm64" ;;
+        armv6l|armv7l) arch="armv6l" ;;
+        *) die "Arsitektur $(uname -m) tidak didukung installer otomatis. Pasang Go >= 1.$GO_MIN_MINOR dari https://go.dev/dl/ lalu jalankan ulang." ;;
     esac
-    success "Go terpasang."
+
+    local tar="go${GO_VER}.linux-${arch}.tar.gz"
+    local tmp; tmp=$(mktemp -d) || die "Gagal membuat folder sementara."
+    info "Mengunduh Go $GO_VER dari go.dev..."
+    if command -v curl &>/dev/null; then
+        curl -fsSL "https://go.dev/dl/$tar" -o "$tmp/$tar" || die "Gagal mengunduh Go. Periksa koneksi internet."
+    elif command -v wget &>/dev/null; then
+        wget -q "https://go.dev/dl/$tar" -O "$tmp/$tar" || die "Gagal mengunduh Go. Periksa koneksi internet."
+    else
+        die "curl/wget tidak ditemukan. Pasang salah satunya, atau pasang Go >= 1.$GO_MIN_MINOR manual dari https://go.dev/dl/"
+    fi
+
+    mkdir -p "$(dirname "$GO_LOCAL_DIR")"
+    rm -rf "$GO_LOCAL_DIR"
+    mkdir -p "$GO_LOCAL_DIR"
+    tar -C "$GO_LOCAL_DIR" --strip-components=1 -xzf "$tmp/$tar" || die "Gagal mengekstrak Go."
+    rm -rf "$tmp"
+    export PATH="$GO_LOCAL_DIR/bin:$PATH"
+
+    go_ok || die "Go $GO_VER terpasang di $GO_LOCAL_DIR tapi tidak bisa dijalankan."
+    success "Go $GO_VER terpasang di $GO_LOCAL_DIR (khusus untuk build Jebleskon)."
 }
 
 # ── Install external deps (optional) ─────────────────────────────────────────
@@ -110,8 +129,11 @@ build_binary() {
     (cd "$SCRIPT_DIR" && go mod download) || die "go mod download gagal."
     info "Membangun binary jebleskon..."
     (cd "$SCRIPT_DIR" && go build -trimpath -ldflags "-s -w" -o "$SCRIPT_DIR/$BINARY_NAME" ./cmd/jebleskon) \
-        || die "go build gagal. Pastikan Go >= 1.22 terpasang dan koneksi internet tersedia."
-    success "Binary berhasil dibangun."
+        || die "go build gagal. Pastikan Go >= 1.$GO_MIN_MINOR terpasang dan koneksi internet tersedia."
+    # Smoke test: never install a binary that cannot even start on this machine.
+    "$SCRIPT_DIR/$BINARY_NAME" --version >/dev/null \
+        || die "Binary terbangun tapi gagal dijalankan di mesin ini."
+    success "Binary berhasil dibangun dan lolos smoke test."
 }
 
 # ── Install binary to PATH ────────────────────────────────────────────────────
@@ -127,6 +149,8 @@ install_binary() {
         info "PATH diperbarui di $rc"
     done
     export PATH="$INSTALL_DIR:$PATH"
+    "$INSTALL_DIR/$BINARY_NAME" --version >/dev/null \
+        || die "Binary terpasang di $INSTALL_DIR tapi gagal dijalankan."
     success "Binary dipasang di $INSTALL_DIR/$BINARY_NAME"
 }
 
@@ -282,7 +306,11 @@ main() {
     info "Package manager terdeteksi: ${pm}"
 
     ensure_go
-    install_deps "$pm"
+    if [[ "${SKIP_DEPS:-0}" == "1" ]]; then
+        warn "Dependensi opsional dilewati (--skip-deps)."
+    else
+        install_deps "$pm"
+    fi
     build_binary
     install_binary
 
@@ -325,8 +353,10 @@ main() {
     warn "Jika menu konteks belum muncul, logout dan login kembali."
 }
 
+SKIP_DEPS=0
 for arg in "$@"; do
     [[ "$arg" == "--uninstall" ]] && uninstall
+    [[ "$arg" == "--skip-deps" ]] && SKIP_DEPS=1
 done
 
 main "$@"

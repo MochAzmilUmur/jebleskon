@@ -5,4 +5,4 @@ set -euo pipefail
 FILES=$(echo "$NAUTILUS_SCRIPT_SELECTED_FILE_PATHS" | tr '\n' ',' | sed 's/,$//')
 [[ -z "$FILES" ]] && exit 1
 
-jebleskon --action img2pdf --files "$FILES"
+"$HOME/.local/bin/jebleskon" --action img2pdf --files "$FILES"

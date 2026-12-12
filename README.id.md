@@ -78,7 +78,7 @@ Untuk menghapus instalasi:
 
 ### Windows
 
-Buka PowerShell sebagai Administrator (klik kanan → **Run as administrator**), lalu jalankan:
+Buka PowerShell (tidak perlu hak Administrator), lalu jalankan:
 
 ```powershell
 git clone https://github.com/MochAzmilUmur/jebleskon.git
@@ -89,7 +89,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 
 Installer akan secara otomatis:
 - Memasang Go melalui `winget` jika belum tersedia
-- Membangun `jebleskon.exe` dan memasangnya ke `C:\Tools\jebleskon\`
+- Membangun `jebleskon.exe` dan memasangnya ke `%LOCALAPPDATA%\Programs\jebleskon\`
 - Menambahkan folder tersebut ke `PATH`
 - Mendaftarkan menu konteks Windows Explorer tanpa perlu mengedit registry secara manual
 
